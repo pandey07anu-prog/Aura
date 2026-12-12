@@ -1,4 +1,5 @@
 const recurringService = require('../services/recurringService');
+const recurringAiService = require('../services/recurringAiService');
 const { success } = require('../utils/apiResponse');
 
 async function getRecurring(req, res, next) {
@@ -58,8 +59,17 @@ async function deleteRecurring(req, res, next) {
 
 async function processNow(req, res, next) {
   try {
-    const processed = await recurringService.processDueRecurringTransactions();
+    const processed = await recurringService.processDueRecurringTransactions(req.user._id);
     res.json(success({ processedCount: processed, message: 'Recurring execution batch finished' }));
+  } catch (err) {
+    next(err);
+  }
+}
+
+async function detectPatterns(req, res, next) {
+  try {
+    const result = await recurringAiService.detectRecurringPatterns(req.user._id);
+    res.json(success(result));
   } catch (err) {
     next(err);
   }
@@ -72,5 +82,6 @@ module.exports = {
   updateRecurring,
   updateStatus,
   deleteRecurring,
-  processNow
+  processNow,
+  detectPatterns
 };

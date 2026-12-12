@@ -6,6 +6,7 @@ const { authenticateToken } = require('../middleware/auth');
 router.use(authenticateToken);
 
 router.get('/', recurringController.getRecurring);
+router.get('/ai-suggestions', recurringController.detectPatterns);
 router.get('/:id', recurringController.getRecurringById);
 router.post('/', recurringController.createRecurring);
 router.put('/:id', recurringController.updateRecurring);

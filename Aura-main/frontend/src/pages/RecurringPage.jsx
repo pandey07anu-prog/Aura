@@ -4,9 +4,9 @@ import { RecurringModal } from '../components/RecurringModal';
 import { EmptyState } from '../components/EmptyState';
 import { TableSkeleton } from '../components/LoadingSkeleton';
 import { formatINR } from '../utils/formatters';
+import { detectPatternsLocally } from '../utils/recurringDetector';
 import {
   Repeat,
-  Plus,
   Play,
   Pause,
   Edit2,
@@ -15,7 +15,10 @@ import {
   CheckCircle2,
   Sparkles,
   ArrowUpRight,
-  ArrowDownLeft
+  ArrowDownLeft,
+  Wand2,
+  X,
+  Check
 } from 'lucide-react';
 
 export const RecurringPage = () => {
@@ -28,6 +31,12 @@ export const RecurringPage = () => {
   const [editingRule, setEditingRule] = useState(null);
   const [deletingId, setDeletingId] = useState(null);
   const [deleteLoading, setDeleteLoading] = useState(false);
+
+  const [aiLoading, setAiLoading] = useState(false);
+  const [aiPanelOpen, setAiPanelOpen] = useState(false);
+  const [aiSuggestions, setAiSuggestions] = useState([]);
+  const [aiMeta, setAiMeta] = useState({ engine: '', analyzedCount: 0, message: '' });
+  const [automatingIndex, setAutomatingIndex] = useState(null);
 
   const fetchRecurring = async () => {
     setLoading(true);
@@ -93,6 +102,70 @@ export const RecurringPage = () => {
     }
   };
 
+  const handleDetectPatterns = async () => {
+    setAiLoading(true);
+    setAiPanelOpen(true);
+    try {
+      const res = await api.get('/recurring-transactions/ai-suggestions');
+      const data = res.data?.data || {};
+      setAiSuggestions(data.suggestions || []);
+      setAiMeta({
+        engine: data.engine || 'statistical',
+        analyzedCount: data.analyzedCount || 0,
+        message: data.message || ''
+      });
+    } catch (err) {
+      // Fallback to client-side detection using /transactions if backend endpoint is unavailable
+      try {
+        const txRes = await api.get('/transactions', { params: { page: 0, size: 200, sortBy: 'date', direction: 'desc' } });
+        const txList = txRes.data?.data?.content || txRes.data?.data || [];
+        const localSuggestions = detectPatternsLocally(txList, recurringRules);
+        setAiSuggestions(localSuggestions);
+        setAiMeta({
+          engine: 'statistical',
+          analyzedCount: txList.length,
+          message: localSuggestions.length === 0 && txList.length < 2
+            ? 'Need at least 2 transactions to detect recurring patterns.'
+            : ''
+        });
+      } catch (fallbackErr) {
+        setAiSuggestions([]);
+        setAiMeta({
+          engine: 'error',
+          analyzedCount: 0,
+          message: 'Failed to analyze transactions for recurring patterns.'
+        });
+      }
+    } finally {
+      setAiLoading(false);
+    }
+  };
+
+  const handleAutomateSuggestion = async (suggestion, idx) => {
+    setAutomatingIndex(idx);
+    try {
+      await api.post('/recurring-transactions', {
+        type: suggestion.type,
+        amount: suggestion.amount,
+        category: suggestion.category,
+        description: suggestion.description,
+        frequency: suggestion.frequency,
+        paymentMethod: suggestion.paymentMethod || 'BANK_TRANSFER',
+        startDate: suggestion.startDate,
+        endDate: null
+      });
+      setAiSuggestions((prev) => prev.filter((_, i) => i !== idx));
+      setProcessMessage(`Automated "${suggestion.description}" as a ${suggestion.frequency.toLowerCase()} recurring rule.`);
+      fetchRecurring();
+      window.dispatchEvent(new Event('aura:transaction-updated'));
+      setTimeout(() => setProcessMessage(''), 5000);
+    } catch (err) {
+      setProcessMessage(err.response?.data?.message || 'Failed to automate suggested rule.');
+    } finally {
+      setAutomatingIndex(null);
+    }
+  };
+
   return (
     <div className="space-y-6 animate-fade-in pb-12">
       {/* Header Bar */}
@@ -104,7 +177,17 @@ export const RecurringPage = () => {
           </p>
         </div>
 
-        <div className="flex items-center gap-3 self-start sm:self-auto">
+        <div className="flex flex-wrap items-center gap-3 self-start sm:self-auto">
+          <button
+            onClick={handleDetectPatterns}
+            disabled={aiLoading}
+            className="px-4 py-2.5 rounded-xl bg-[#171717] border border-[#2e2e2e] hover:border-white/50 text-white font-semibold text-xs flex items-center gap-2 transition-all disabled:opacity-50"
+            title="Scan your transaction history to detect subscriptions and bills"
+          >
+            <Wand2 className="w-3.5 h-3.5 text-white" />
+            <span>{aiLoading ? 'Scanning...' : 'Detect Patterns (AI)'}</span>
+          </button>
+
           <button
             onClick={handleProcessDueNow}
             disabled={processing}
@@ -114,17 +197,6 @@ export const RecurringPage = () => {
             <Sparkles className="w-3.5 h-3.5 text-white" />
             <span>{processing ? 'Processing...' : 'Run Due Now'}</span>
           </button>
-
-          <button
-            onClick={() => {
-              setEditingRule(null);
-              setIsModalOpen(true);
-            }}
-            className="px-5 py-2.5 rounded-xl bg-white text-black font-semibold text-xs hover:bg-white/90 transition-all flex items-center gap-2 shadow-[0_0_15px_rgba(255,255,255,0.12)]"
-          >
-            <Plus className="w-4 h-4 stroke-[2.5]" />
-            <span>New Rule</span>
-          </button>
         </div>
       </div>
 
@@ -133,6 +205,112 @@ export const RecurringPage = () => {
         <div className="p-4 rounded-xl bg-[#141414] border border-[#2e2e2e] text-xs font-mono text-white flex items-center gap-2 animate-fade-in">
           <CheckCircle2 className="w-4 h-4 text-fintech-green" />
           <span>{processMessage}</span>
+        </div>
+      )}
+
+      {/* AI Pattern Detection Panel */}
+      {aiPanelOpen && (
+        <div className="fintech-card p-6 space-y-4 border border-white/15 animate-fade-in">
+          <div className="flex items-center justify-between gap-4">
+            <div className="flex items-center gap-2.5">
+              <div className="w-8 h-8 rounded-lg bg-[#1d1d1d] border border-[#2e2e2e] flex items-center justify-center">
+                <Wand2 className="w-4 h-4 text-white" />
+              </div>
+              <div>
+                <div className="flex items-center gap-2">
+                  <h3 className="text-sm font-bold text-white">AI Recurring Pattern Suggestions</h3>
+                  {aiMeta.engine && aiMeta.engine !== 'error' && (
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-mono uppercase bg-[#1d1d1d] border border-[#2e2e2e] text-[#A3A3A3]">
+                      {aiMeta.engine === 'gemini' ? 'Gemini AI' : aiMeta.engine === 'openai' ? 'OpenAI' : 'Smart Pattern Engine'}
+                    </span>
+                  )}
+                </div>
+                <p className="text-xs text-[#737373]">
+                  {aiLoading
+                    ? 'Analyzing your recent transactions for repeating bills, subscriptions, and income...'
+                    : `Scanned ${aiMeta.analyzedCount} transactions from the last 180 days.`}
+                </p>
+              </div>
+            </div>
+            <button
+              onClick={() => setAiPanelOpen(false)}
+              className="p-1.5 rounded-lg text-[#737373] hover:text-white hover:bg-[#262626] transition-colors"
+              title="Close AI Suggestions"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          {aiLoading ? (
+            <TableSkeleton rows={2} />
+          ) : aiSuggestions.length === 0 ? (
+            <div className="p-4 rounded-xl bg-[#111111] border border-[#262626] text-xs text-[#A3A3A3]">
+              {aiMeta.message || 'No new recurring patterns detected. Once you have at least 2 matching transactions at regular intervals, they will appear here.'}
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {aiSuggestions.map((s, idx) => (
+                <div
+                  key={`${s.description}-${s.frequency}-${idx}`}
+                  className="p-4 rounded-xl bg-[#111111] border border-[#262626] flex flex-col justify-between gap-3"
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <span className="text-sm font-bold text-white">{s.description}</span>
+                        <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-[#1a1a1a] border border-[#2e2e2e] text-[#A3A3A3]">
+                          {Math.round((s.confidence || 0.75) * 100)}% match
+                        </span>
+                      </div>
+                      <p className="text-xs text-[#737373] mt-0.5">
+                        {s.category} • {s.frequency} • Next: {s.startDate}
+                      </p>
+                      <p className="text-[11px] text-[#A3A3A3] mt-1.5">{s.reason}</p>
+                    </div>
+                    <div className="text-right shrink-0">
+                      <div className={`text-sm font-bold font-mono ${s.type === 'INCOME' ? 'text-fintech-green' : 'text-white'}`}>
+                        {s.type === 'INCOME' ? '+' : '-'}{formatINR(s.amount)}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-end gap-2 pt-2 border-t border-[#222222]">
+                    <button
+                      onClick={() => setAiSuggestions((prev) => prev.filter((_, i) => i !== idx))}
+                      className="px-3 py-1.5 rounded-lg text-xs text-[#737373] hover:text-white transition-colors"
+                    >
+                      Dismiss
+                    </button>
+                    <button
+                      onClick={() => {
+                        setEditingRule({
+                          type: s.type,
+                          amount: s.amount,
+                          category: s.category,
+                          description: s.description,
+                          frequency: s.frequency,
+                          paymentMethod: s.paymentMethod,
+                          startDate: s.startDate
+                        });
+                        setIsModalOpen(true);
+                      }}
+                      className="px-3 py-1.5 rounded-lg border border-[#2e2e2e] text-xs font-semibold text-white hover:bg-[#1f1f1f] transition-colors"
+                    >
+                      Review & Edit
+                    </button>
+                    <button
+                      onClick={() => handleAutomateSuggestion(s, idx)}
+                      disabled={automatingIndex === idx}
+                      className="px-3.5 py-1.5 rounded-lg bg-white text-black text-xs font-bold hover:bg-white/90 transition-colors flex items-center gap-1.5 disabled:opacity-50"
+                    >
+                      <Check className="w-3.5 h-3.5" />
+                      <span>{automatingIndex === idx ? 'Saving...' : 'Automate'}</span>
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
 

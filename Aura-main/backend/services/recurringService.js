@@ -131,15 +131,28 @@ async function updateRecurring(id, userId, request) {
   const amount = parseFloat(request.amount);
   const startDate = parseDateInput(request.startDate);
   const endDate = request.endDate ? parseDateInput(request.endDate) : null;
+  const newFrequency = (request.frequency || 'MONTHLY').toUpperCase();
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+
+  const startChanged = formatDate(recurring.startDate) !== formatDate(startDate);
+  const frequencyChanged = recurring.frequency !== newFrequency;
 
   recurring.type = (request.type || 'EXPENSE').toUpperCase();
   recurring.amount = mongoose.Types.Decimal128.fromString(amount.toFixed(2));
   recurring.category = request.category.trim();
   recurring.description = (request.description || '').trim();
   recurring.paymentMethod = request.paymentMethod || 'BANK_TRANSFER';
-  recurring.frequency = (request.frequency || 'MONTHLY').toUpperCase();
+  recurring.frequency = newFrequency;
   recurring.startDate = startDate;
   recurring.endDate = endDate;
+
+  if (!recurring.lastExecutedDate && (startChanged || frequencyChanged)) {
+    recurring.nextExecutionDate = startDate < today ? today : startDate;
+  } else if (startChanged && startDate > recurring.nextExecutionDate) {
+    recurring.nextExecutionDate = startDate;
+  }
+
   recurring.updatedAt = new Date();
 
   await recurring.save();
@@ -173,28 +186,46 @@ function computeNextExecutionDate(currentDate, frequency) {
   if (frequency === 'WEEKLY') {
     d.setDate(d.getDate() + 7);
   } else if (frequency === 'YEARLY') {
+    const targetMonth = d.getMonth();
     d.setFullYear(d.getFullYear() + 1);
+    if (d.getMonth() !== targetMonth) {
+      d.setDate(0);
+    }
   } else {
-    // MONTHLY
+    // MONTHLY (clamp to last day of target month to avoid Jan 31 -> Mar 3 overflow)
+    const originalDay = d.getDate();
+    d.setDate(1);
     d.setMonth(d.getMonth() + 1);
+    const lastDayOfTargetMonth = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
+    d.setDate(Math.min(originalDay, lastDayOfTargetMonth));
   }
   return d;
 }
 
-async function processDueRecurringTransactions() {
+async function processDueRecurringTransactions(userId = null) {
   const now = new Date();
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0);
   const endOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999);
 
-  const dueRules = await RecurringTransaction.find({
+  const query = {
     status: 'ACTIVE',
     nextExecutionDate: { $lte: endOfToday }
-  });
+  };
+  if (userId) {
+    query.userId = userId.toString();
+  }
+
+  const dueRules = await RecurringTransaction.find(query);
 
   let processedCount = 0;
 
   for (const rule of dueRules) {
     try {
-      if (rule.endDate && endOfToday > rule.endDate) {
+      const endOfEndDate = rule.endDate
+        ? new Date(rule.endDate.getFullYear(), rule.endDate.getMonth(), rule.endDate.getDate(), 23, 59, 59, 999)
+        : null;
+
+      if (endOfEndDate && startOfToday > endOfEndDate) {
         rule.status = 'CANCELLED';
         rule.updatedAt = new Date();
         await rule.save();
@@ -215,7 +246,7 @@ async function processDueRecurringTransactions() {
       const alreadyExecuted = existingTx.some(
         (t) =>
           parseFloat(t.amount.toString()) === ruleAmount &&
-          t.description.includes(rule.description)
+          (t.description || '').includes(rule.description)
       );
 
       if (!alreadyExecuted) {
@@ -250,7 +281,7 @@ async function processDueRecurringTransactions() {
       const nextDate = computeNextExecutionDate(executionDate, rule.frequency);
       rule.nextExecutionDate = nextDate;
 
-      if (rule.endDate && nextDate > rule.endDate) {
+      if (endOfEndDate && nextDate > endOfEndDate) {
         rule.status = 'CANCELLED';
       }
 
@@ -271,5 +302,6 @@ module.exports = {
   updateRecurring,
   updateStatus,
   deleteRecurring,
-  processDueRecurringTransactions
+  processDueRecurringTransactions,
+  computeNextExecutionDate
 };

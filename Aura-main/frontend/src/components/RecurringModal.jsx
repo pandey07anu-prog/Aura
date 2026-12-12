@@ -114,7 +114,7 @@ export const RecurringModal = ({ isOpen, onClose, onSuccess, initialData = null 
           <div className="flex items-center gap-2.5">
             <Repeat className="w-5 h-5 text-white" />
             <h2 className="text-base font-bold text-white">
-              {initialData ? 'Edit Recurring Rule' : 'Schedule Recurring Transaction'}
+              {initialData?.id ? 'Edit Recurring Rule' : 'Schedule Recurring Transaction'}
             </h2>
           </div>
           <button
@@ -297,7 +297,7 @@ export const RecurringModal = ({ isOpen, onClose, onSuccess, initialData = null 
               ) : (
                 <>
                   <Check className="w-3.5 h-3.5 stroke-[2.5]" />
-                  <span>{initialData ? 'Update Rule' : 'Schedule Rule'}</span>
+                  <span>{initialData?.id ? 'Update Rule' : 'Schedule Rule'}</span>
                 </>
               )}
             </button>
