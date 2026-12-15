@@ -35,6 +35,9 @@ export const AuthProvider = ({ children }) => {
   const login = async (email, password) => {
     const res = await api.post('/auth/login', { email, password });
     if (res.data?.success && res.data?.data) {
+      if (res.data.data.requiresOtp) {
+        return res.data.data;
+      }
       const { token: jwtToken, user: userProfile } = res.data.data;
       setToken(jwtToken);
       setUser(userProfile);
@@ -43,6 +46,24 @@ export const AuthProvider = ({ children }) => {
       return userProfile;
     }
     throw new Error(res.data?.message || 'Login failed');
+  };
+
+  const verifyLoginOtp = async (email, otp) => {
+    const res = await api.post('/auth/verify-login-otp', { email, otp });
+    if (res.data?.success && res.data?.data) {
+      const { token: jwtToken, user: userProfile } = res.data.data;
+      setToken(jwtToken);
+      setUser(userProfile);
+      localStorage.setItem('aura_token', jwtToken);
+      localStorage.setItem('aura_user', JSON.stringify(userProfile));
+      return userProfile;
+    }
+    throw new Error(res.data?.message || 'OTP verification failed');
+  };
+
+  const resendLoginOtp = async (email) => {
+    const res = await api.post('/auth/resend-login-otp', { email });
+    return res.data;
   };
 
   const register = async (fullName, email, password, confirmPassword) => {
@@ -111,6 +132,8 @@ export const AuthProvider = ({ children }) => {
     isAuthenticated: !!token && !!user,
     isAdmin: user?.role === 'ROLE_ADMIN',
     login,
+    verifyLoginOtp,
+    resendLoginOtp,
     register,
     verifyOtp,
     resendOtp,

@@ -44,7 +44,28 @@ async function resendOtp(req, res, next) {
 async function login(req, res, next) {
   try {
     const response = await authService.login(req.body);
+    const message = response.requiresOtp
+      ? 'A 6-digit login OTP has been sent to your email'
+      : 'Signed in successfully';
+    res.json(success(response, message));
+  } catch (err) {
+    next(err);
+  }
+}
+
+async function verifyLoginOtp(req, res, next) {
+  try {
+    const response = await authService.verifyLoginOtp(req.body);
     res.json(success(response, 'Signed in successfully'));
+  } catch (err) {
+    next(err);
+  }
+}
+
+async function resendLoginOtp(req, res, next) {
+  try {
+    await authService.resendLoginOtp(req.body);
+    res.json(success(null, 'A new login OTP has been sent to your email'));
   } catch (err) {
     next(err);
   }
@@ -92,6 +113,8 @@ module.exports = {
   verifyOtp,
   resendOtp,
   login,
+  verifyLoginOtp,
+  resendLoginOtp,
   forgotPassword,
   resetPassword,
   changePassword,

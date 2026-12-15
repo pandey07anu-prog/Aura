@@ -1,7 +1,13 @@
 const jwt = require('jsonwebtoken');
 const User = require('../models/User');
 
-const JWT_SECRET = process.env.JWT_SECRET || '9a4f2c8d3b7a1e6f5c8b2d4e7a9c1f3b5e7d9a1c3e5b7d9a1c3e5b7d9a1c3e5b';
+function getJwtSecret() {
+  const secret = process.env.JWT_SECRET;
+  if (!secret) {
+    throw new Error('JWT_SECRET environment variable is required');
+  }
+  return secret;
+}
 
 async function authenticateToken(req, res, next) {
   const authHeader = req.headers['authorization'];
@@ -10,6 +16,8 @@ async function authenticateToken(req, res, next) {
   if (authHeader && authHeader.startsWith('Bearer ')) {
     token = authHeader.substring(7);
   }
+  // “Sir, yahan hum check karte hain ki authorization header available hai aur Bearer se start ho raha hai ya nahi.
+  //  Uske baad substring(7) ki help se Bearer hata kar actual JWT token nikalte hain, taaki aage usko verify kar sakein.”
 
   if (!token) {
     return res.status(401).json({
@@ -22,7 +30,7 @@ async function authenticateToken(req, res, next) {
   }
 
   try {
-    const decoded = jwt.verify(token, JWT_SECRET);
+    const decoded = jwt.verify(token, getJwtSecret());
     const userId = decoded.sub || decoded.id;
 
     const user = await User.findById(userId);
