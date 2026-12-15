@@ -5,16 +5,16 @@ import api from '../services/api';
 
 export const ForgotPasswordPage = () => {
   const [email, setEmail] = useState('');
-  const [loading, setLoading] = useState(false);
-  const [submitted, setSubmitted] = useState(false);
-  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(false); //request in progress
+  const [submitted, setSubmitted] = useState(false);//request sucessfull
+  const [error, setError] = useState('');//if wrong store error
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (!email) return;
 
     setLoading(true);
-    setError('');
+    setError(''); //error clear
 
     try {
       await api.post('/auth/forgot-password', { email });
